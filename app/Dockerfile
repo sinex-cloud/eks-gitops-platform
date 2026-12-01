@@ -1,8 +1,8 @@
-FROM python:3.14-slim
+FROM python:3.14.8-slim
 
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home appuser
+RUN useradd --create-home --uid 10001 appuser
 
 WORKDIR /app
 
@@ -12,7 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip
 
 COPY main.py .
 
-USER appuser
+USER 10001
 
 EXPOSE 8000
 
