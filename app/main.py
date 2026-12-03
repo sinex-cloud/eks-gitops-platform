@@ -16,7 +16,11 @@ FAULT_LATENCY_MS = int(os.getenv("FAULT_LATENCY_MS", "0"))
 # Includes 0.3 s so Prometheus can count requests under the 300 ms SLO exactly.
 LATENCY_BUCKETS = (0.05, 0.1, 0.2, 0.3, 0.5, 1.0, 2.5)
 
-app = FastAPI(title="shop-api", version=APP_VERSION)
+app = FastAPI(
+    title="shop-api",
+    description="Demo service for release and failure drills",
+    version=APP_VERSION,
+)
 
 instrumentator = Instrumentator()
 instrumentator.add(metrics.requests())
