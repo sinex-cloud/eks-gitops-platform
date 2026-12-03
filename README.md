@@ -14,3 +14,4 @@ This repository holds the source: the application, the cluster setup, the CI pip
 | `kind/cluster.yaml` | Local cluster: 1 control-plane node and 2 workers |
 | `docs/decisions/` | Decision records: what was chosen, why, and what it costs |
 | `.github/` | CI pipeline (tests, builds and pushes the image, updates the config repository) and Dependabot settings |
+| `load-tests/` | k6 scripts for the release and failure drills |
