@@ -1,0 +1,112 @@
+name: Release shop-api
+
+on:
+  pull_request:
+    paths:
+      - app/**
+      - .github/workflows/release.yaml
+  push:
+    branches:
+      - main
+    paths:
+      - app/**
+      - .github/workflows/release.yaml
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/sinex-cloud/shop-api
+  CONFIG_REPOSITORY: sinex-cloud/eks-gitops-platform-config
+  CONFIG_VALUES_FILE: envs/local/shop-api/values.yaml
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: app/requirements*.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Lint
+        run: ruff check .
+
+      - name: Run tests
+        run: pytest
+
+  publish-image:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image-tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compute the image tag
+        id: version
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.tag }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+  update-config:
+    needs: publish-image
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: update-config
+      cancel-in-progress: false
+    env:
+      IMAGE_TAG: ${{ needs.publish-image.outputs.image-tag }}
+    steps:
+      - name: Check out the config repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.CONFIG_REPOSITORY }}
+          ssh-key: ${{ secrets.CONFIG_REPO_DEPLOY_KEY }}
+
+      - name: Set the image tag
+        run: |
+          sed -i -E "s|^(  tag: ).*\$|\1\"${IMAGE_TAG}\"|" "$CONFIG_VALUES_FILE"
+          grep -q "^  tag: \"${IMAGE_TAG}\"\$" "$CONFIG_VALUES_FILE"
+
+      - name: Commit and push
+        run: |
+          if git diff --quiet; then
+            echo "Tag is already ${IMAGE_TAG}, nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Release shop-api ${IMAGE_TAG} to local"
+          git pull --rebase origin main
+          git push origin main
