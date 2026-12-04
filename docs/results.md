@@ -1,6 +1,6 @@
 # Results
 
-Local results were measured on a kind cluster (`gitops-local`: 1 control plane and 2 workers) on 2026-12-03, with k6 against `localhost:8080`. EKS results were measured on 2026-12-04 and are in the sections for EKS below. The EKS rebuild drill and the AWS cost are not measured yet.
+Local results were measured on a kind cluster (`gitops-local`: 1 control plane and 2 workers) on 2026-12-03, with k6 against `localhost:8080`. EKS results were measured on 2026-12-04 and are in the sections for EKS below. The AWS cost is not measured yet.
 
 ## Summary on kind
 
@@ -59,8 +59,8 @@ Cluster: `gitops-eks` in `eu-north-1` (Kubernetes 1.37, 2 x `c7i-flex.large`, pu
 | Bad release | `FAULT_ERROR_RATE=0.5` pushed to the config repository under 50 requests/s | Aborted automatically 90 s after the canary started, all traffic back on stable about 96 s after the start, peak 5xx ratio 22.4%. 698 of 23,999 requests failed (2.90%) |
 | Node loss | `aws ec2 terminate-instances` on a node with 1 of 2 shop-api pods, under 50 requests/s | Replacement pod Ready 33 s after the termination, replacement node Ready 97 s. 343 of 35,062 requests failed (0.97%) |
 | Traffic spike | 50 to 300 requests/s in 30 s, held 5 min | 2 to 6 pods, first scale-up 38 s after the spike began, all Ready 1 min 44 s, 0 failed of 109,501, spike p95 91.4 ms |
-| Terraform | `terraform apply` (EKS, 31 resources) and `terraform destroy` (all 46 resources) | Apply 12 min 4 s, destroy 10 min 46 s |
-| Rebuild from Git | Not measured yet | Not measured yet |
+| Terraform | `terraform apply` and `terraform destroy` of all 46 resources (VPC, EKS cluster, load balancer controller role) | Apply 11 min 15 s (rebuild run), destroy 10 min 46 s and 11 min 20 s |
+| Rebuild from Git | Everything destroyed, then recreated and bootstrapped from the repositories | App answering through the new ALB after about 22 min, with one manual certificate fix (about 5 min of the total) |
 | Cost | AWS Billing console | Not measured yet |
 
 ## Details on EKS
@@ -101,6 +101,19 @@ A terminated EC2 instance shuts down gracefully, so the kubelet marks the node `
 The HPA targets 50% CPU of a 100m request, with 2 to 10 replicas. It scaled 2 to 3 pods 38 s after the spike began, then 3 to 5 and 5 to 6. All 6 pods were Ready 1 min 44 s after the spike began. Each pod was Ready 2 s after it was created because the image was already on the node. The HPA settled at 6 (CPU 49% against the 50% target) and never needed the cap of 10. k6 sent 109,501 requests and none failed. Spike p95 was 91.4 ms and the maximum 238 ms, with about 85 ms of that being the network from Tunisia.
 
 ![EKS spike, 2 to 6 pods, 0% errors](images/eks-traffic-spike-scale-out.png)
+
+### Rebuild from Git
+
+All 46 AWS resources were destroyed first and checked empty, then recreated from the repositories. The start time was derived from the Terraform state file (last write 16:04:50Z minus the measured apply time), so it is accurate to about 5 s.
+
+| Time (UTC) | After the start | Event |
+|---|---|---|
+| about 15:53:35 | 0 | `terraform apply` started |
+| 16:04:50 | 11 min 15 s | Apply finished (46 resources) |
+| 16:08:44 | 15 min 9 s | Argo CD installed, root application created (VPC ID edit, commit, push, kubeconfig and Grafana secret in between) |
+| 16:15:48 | 22 min 13 s | First 200 from `/health` through the new ALB |
+
+The hand-made objects were the `grafana-admin` secret, the new `vpcId` line in the config repository and one certificate fix. After the first sync, `shop-api` stayed degraded for about 5 minutes. The controller's serving certificate verified against its own Secret's CA but not against the CA in the webhook configurations, so every Service and Ingress creation was rejected. I patched the `caBundle` of all webhooks with the Secret's CA at about 16:14:08Z, and the ALB answered 100 s later. The cause of the mismatch at first creation is not proven. Without the fix the rebuild would probably have taken about 17 minutes (an estimate, not a measurement).
 
 ### Pod spread
 
