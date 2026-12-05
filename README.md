@@ -1,22 +1,14 @@
-# eks-gitops-platform
+<p align="center"><img src="docs/assets/hero.svg" alt="eks-gitops-platform: releases that roll themselves back. A bad release on Amazon EKS was aborted after 90 seconds." width="100%"></p>
 
-A Kubernetes platform where every release ships from Git. Each version is released as a canary, and Prometheus promotes it or rolls it back automatically against an SLO (99% of requests succeed in under 300 ms). It was built and tested on a local kind cluster, then run on Amazon EKS, where load tests and failure drills measured how it behaves.
+<p align="center"><a href="https://github.com/sinex-cloud/eks-gitops-platform/actions/workflows/release.yaml"><img src="https://github.com/sinex-cloud/eks-gitops-platform/actions/workflows/release.yaml/badge.svg" alt="CI status"></a></p>
 
-This repository holds the application, the cluster setup, the CI pipeline, the Terraform code and the measured results. The deployment configuration lives in [eks-gitops-platform-config](https://github.com/sinex-cloud/eks-gitops-platform-config).
+**Every release ships from Git as a canary. Prometheus promotes it or rolls it back automatically against an SLO: 99% of requests succeed in under 300 ms.**
 
-## Architecture
+It was built and tested on a local kind cluster, then run on Amazon EKS, where load tests and failure drills measured how it behaves. This repository holds the application, the cluster setup, the CI pipeline, the Terraform code and the measured results. The deployment configuration lives in [eks-gitops-platform-config](https://github.com/sinex-cloud/eks-gitops-platform-config).
 
-```mermaid
-flowchart LR
-    A["Push to main"] --> B["GitHub Actions: lint, test, build"]
-    B --> C[("Image on GHCR")]
-    B -->|"commit with new image tag"| D["Config repository"]
-    D -->|"Argo CD pulls and syncs"| E["Cluster: kind or EKS"]
-    E --> F["Argo Rollouts canary: 20, 50, 100 percent"]
-    G["Prometheus"] -->|"error rate and p95 gate"| F
-    F -->|"promote or abort"| E
-    E -->|"metrics"| G
-```
+## How it works
+
+<p align="center"><img src="docs/assets/flow.svg" alt="Ship lane: push to main, GitHub Actions, GHCR image, config repository commit, Argo CD sync, cluster. Release lane: canary 20 percent, canary 50 percent, Prometheus gate, then promote or abort." width="100%"></p>
 
 - **Two repositories.** CI writes only the image tag into the config repository, and Argo CD reads only that repository. Code history and deployment history stay separate.
 - **Argo CD app-of-apps.** One root application creates everything else: Argo Rollouts, kube-prometheus-stack, metrics-server, the AWS Load Balancer Controller (EKS only) and shop-api.
@@ -24,6 +16,8 @@ flowchart LR
 - **Environments.** `local` runs on kind and splits traffic by pod count. `eks` runs on Amazon EKS and splits traffic with exact weights through an Application Load Balancer.
 
 ## Results
+
+<p align="center"><img src="docs/assets/results.svg" alt="Measured on Amazon EKS: bad release aborted in 90 s, 0 of 109,501 requests failed in a 6x spike, pod back 33 s after node loss, rebuild from Git in about 22 minutes" width="100%"></p>
 
 All numbers were measured. Load came from k6 at 50 requests per second (300 for the spike). On EKS the load generator ran on a laptop in Tunisia, so about 85 ms of every EKS latency is network. Full details, caveats and screenshots are in [docs/results.md](docs/results.md).
 
@@ -36,6 +30,8 @@ All numbers were measured. Load came from k6 at 50 requests per second (300 for 
 | Rebuild from Git | App serving after 5 min 34 s | App serving after about 22 min (46 Terraform resources in 11 min 15 s, one manual certificate fix) |
 
 The node loss numbers are not comparable. `docker stop` looks like a silent crash, so Kubernetes waits its default 300 s before moving pods. Terminating an EC2 instance is a graceful shutdown, so pods move at once.
+
+<p align="center"><img src="docs/images/eks-bad-release-auto-rollback-dashboard.png" alt="Grafana on EKS: canary with 50% errors, aborted after 90 s" width="100%"></p>
 
 ## What went wrong, and what it taught
 
@@ -82,7 +78,10 @@ On a paid account, CI would sign in with an OIDC role and push to ECR. Only the 
 
 ## How to run
 
-### Locally on kind (free)
+<details>
+<summary><b>Locally on kind, or on Amazon EKS</b></summary>
+
+#### Locally on kind (free)
 
 Requires Docker, kind, kubectl, helm and k6.
 
@@ -94,7 +93,7 @@ Then follow the bootstrap steps in the [config repository](https://github.com/si
 
 To try a bad release, set `faults.errorRate: 0.5` in `envs/local/shop-api/values.yaml` of the config repository while k6 runs.
 
-### On EKS (costs about $0.34 per hour)
+#### On EKS (costs about $0.34 per hour)
 
 Requires an AWS account, the AWS CLI signed in with `aws login`, and Terraform.
 
@@ -105,6 +104,8 @@ Requires an AWS account, the AWS CLI signed in with `aws login`, and Terraform.
 5. Before `terraform destroy`, delete the shop-api application so the controller removes the ALB. Otherwise the ALB blocks the VPC deletion.
 
 On EKS the image tag in `envs/eks` is changed by a commit to the config repository. CI updates `envs/local` only.
+
+</details>
 
 ## Limitations and next steps
 
